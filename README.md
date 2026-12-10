@@ -2,6 +2,8 @@
 
 A shared 32×32 pixel canvas in the spirit of r/place. Visitors join instantly with no account, pick a color, paint one cell, then wait 5 seconds. Everyone sees the board update in real time, along with a live "N people drawing now" counter.
 
+Available in **Arabic, English and French** (العربية · English · Français), with full right-to-left support for Arabic.
+
 Built with **Vite (vanilla JS)** and **Supabase**: Anonymous Sign-ins, Postgres + RLS, an RPC function, and Realtime (Postgres Changes + Presence).
 
 ## How it works
@@ -14,6 +16,16 @@ Built with **Vite (vanilla JS)** and **Supabase**: Anonymous Sign-ins, Postgres 
 | Realtime channel `pixel-wall` | `postgres_changes` on `pixels` repaints cells live. Presence (keyed by user id, so several tabs count as one person) powers the online counter. |
 
 Everything is in a single migration: [`supabase/migrations/`](supabase/migrations).
+
+## Languages
+
+The UI comes in Arabic, English and French, with an AR / EN / FR switcher in the header.
+
+- **Default language:** the saved choice if there is one, otherwise the browser language (`ar*` → Arabic, `fr*` → French, anything else → English). The choice is saved in `localStorage`; if storage is blocked, the app still works.
+- **Switching without a reload:** switching updates `<html lang>` and `dir` (`rtl` for Arabic, `ltr` otherwise) and re-renders the text instantly. The board, the Realtime connection and a running cooldown keep going.
+- **Plurals:** the online counter uses `Intl.PluralRules`, so every language gets correct forms. For example, Arabic has six: شخص واحد / شخصان / 3 أشخاص / 11 شخصًا… and French reads "1 personne / 2 personnes".
+
+All strings live in [`src/i18n.js`](src/i18n.js). To add a string, add the key to all three dictionaries and use `t('key', { params })` in code, or `data-i18n="key"` / `data-i18n-attr="aria-label:key"` in HTML. To add a language, add a dictionary plus an entry in `LANGS`.
 
 ## Local setup
 

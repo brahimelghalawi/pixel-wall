@@ -32,8 +32,10 @@ ok('pixel is readable, color lowercased, updated_by set')
 
 // 3) immediate second call is rejected by the cooldown
 const second = await client.rpc('place_pixel', { px: x, py: y, pcolor: '#d01c1f' })
+// The frontend (isCooldownError in src/main.js) relies on exactly this code + identifier.
+assert.equal(second.error?.code, 'P0001')
 assert.equal(second.error?.message, 'cooldown')
-ok("second place_pixel rejected with 'cooldown'")
+ok("second place_pixel rejected with P0001 'cooldown'")
 
 // 4) direct writes are blocked by RLS (no insert/update policies)
 const insert = await client.from('pixels').insert({ x: 0, y: 0, color: '#ffffff' })

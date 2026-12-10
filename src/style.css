@@ -9,8 +9,11 @@
   --gold: #ffd700;
   --danger: #ff6b6e;
   color-scheme: dark;
-  font-family: 'Noto Kufi Arabic', 'Noto Sans Arabic', 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, system-ui, sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
   line-height: 1.5;
+}
+:root:lang(ar) {
+  font-family: 'Noto Kufi Arabic', 'Noto Sans Arabic', 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; margin: 0; }
@@ -32,11 +35,20 @@ body {
 }
 
 /* Header */
-.top { grid-area: top; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.top {
+  grid-area: top;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'brand lang' 'online online';
+  align-items: start;
+  gap: 10px 12px;
+}
+.brand { grid-area: brand; }
 h1 { font-size: 1.35rem; font-weight: 800; }
 .sub { color: var(--muted); font-size: 0.8rem; }
 
 .online {
+  grid-area: online; justify-self: start;
   display: inline-flex; align-items: center; gap: 8px; flex: none;
   padding: 7px 12px; border-radius: 999px;
   background: var(--panel); border: 1px solid var(--line);
@@ -48,6 +60,23 @@ h1 { font-size: 1.35rem; font-weight: 800; }
   70% { box-shadow: 0 0 0 8px rgb(0 169 92 / 0); }
   100% { box-shadow: 0 0 0 0 rgb(0 169 92 / 0); }
 }
+
+/* Language switcher: fixed AR · EN · FR order in both directions, so the
+   button you just tapped doesn't jump to the other side when dir flips. */
+.lang {
+  grid-area: lang; direction: ltr;
+  display: inline-flex; gap: 2px; padding: 3px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.lang button {
+  min-width: 44px; height: 40px; padding: 0 8px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--muted);
+  font: inherit; font-family: system-ui, sans-serif; font-size: 0.82rem; font-weight: 700; letter-spacing: 0.04em;
+  cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.lang button:hover { color: var(--text); }
+.lang button[aria-pressed='true'] { background: var(--green); color: #04140b; }
+.lang button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 
 /* Board */
 .board-wrap {
@@ -76,11 +105,16 @@ h1 { font-size: 1.35rem; font-weight: 800; }
   75% { transform: translateX(6px); }
 }
 .bar { height: 6px; margin-top: 10px; border-radius: 99px; background: #0b101b; overflow: hidden; }
+/* The bar empties toward the start of the reading direction. */
 .bar-fill {
   height: 100%; border-radius: inherit;
-  background: linear-gradient(270deg, var(--green), var(--gold));
-  transform-origin: right; /* RTL: the bar empties toward the start */
+  background: linear-gradient(90deg, var(--green), var(--gold));
+  transform-origin: left;
   transform: scaleX(1);
+}
+[dir='rtl'] .bar-fill {
+  background: linear-gradient(270deg, var(--green), var(--gold));
+  transform-origin: right;
 }
 
 /* Palette */
@@ -95,6 +129,8 @@ h1 { font-size: 1.35rem; font-weight: 800; }
 .swatch:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
 @media (min-width: 900px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'brand online lang'; align-items: center; }
+  .online { justify-self: end; }
   .app {
     grid-template-columns: minmax(0, 1fr) 320px;
     grid-template-areas: 'top top' 'board status' 'board palette';

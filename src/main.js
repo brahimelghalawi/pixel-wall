@@ -1,26 +1,33 @@
 import './style.css'
 import { supabase } from './supabase.js'
+import { LANGS, applyLang, getLang, onLangChange, setLang, t } from './i18n.js'
+import { readStorage, writeStorage } from './storage.js'
 
 const SIZE = 32
 const COOLDOWN_MS = 5000 // must match the interval in public.place_pixel()
 const PAGE_SIZE = 1000 // PostgREST returns at most 1000 rows per request by default
 const EMPTY = '#161b26'
 
+// `key` points to the color's name in src/i18n.js
 const PALETTE = [
-  { hex: '#00a95c', name: 'أخضر (العلم)' },
-  { hex: '#ffd700', name: 'أصفر (العلم)' },
-  { hex: '#d01c1f', name: 'أحمر (العلم)' },
-  { hex: '#ffffff', name: 'أبيض' },
-  { hex: '#9ca3af', name: 'رمادي' },
-  { hex: '#000000', name: 'أسود' },
-  { hex: '#8b4513', name: 'بني' },
-  { hex: '#ff8c1a', name: 'برتقالي' },
-  { hex: '#ff6fb5', name: 'وردي' },
-  { hex: '#8b5cf6', name: 'بنفسجي' },
-  { hex: '#2f7cf6', name: 'أزرق' },
-  { hex: '#22d3ee', name: 'سماوي' },
-  { hex: '#a3e635', name: 'أخضر فاتح' },
+  { hex: '#00a95c', key: 'color.flagGreen' },
+  { hex: '#ffd700', key: 'color.flagYellow' },
+  { hex: '#d01c1f', key: 'color.flagRed' },
+  { hex: '#ffffff', key: 'color.white' },
+  { hex: '#9ca3af', key: 'color.gray' },
+  { hex: '#000000', key: 'color.black' },
+  { hex: '#8b4513', key: 'color.brown' },
+  { hex: '#ff8c1a', key: 'color.orange' },
+  { hex: '#ff6fb5', key: 'color.pink' },
+  { hex: '#8b5cf6', key: 'color.purple' },
+  { hex: '#2f7cf6', key: 'color.blue' },
+  { hex: '#22d3ee', key: 'color.cyan' },
+  { hex: '#a3e635', key: 'color.lime' },
 ]
+
+// place_pixel() does `raise exception 'cooldown'`: Postgres sends SQLSTATE P0001 (raise_exception)
+// with the message 'cooldown'. That message is a server-side identifier, never translated UI text.
+const isCooldownError = (error) => error?.code === 'P0001' && error.message === 'cooldown'
 
 // ---------- DOM ----------
 const canvas = document.getElementById('board')
@@ -32,6 +39,7 @@ const statusText = document.getElementById('status-text')
 const currentEl = document.getElementById('current')
 const barFill = document.getElementById('bar-fill')
 const paletteEl = document.getElementById('palette')
+const langEl = document.getElementById('lang')
 const onlineText = document.getElementById('online-text')
 
 // ---------- State ----------
@@ -47,19 +55,21 @@ const cellTime = new Float64Array(SIZE * SIZE) // updated_at per cell, so stale 
 let user = null
 let busy = false
 let hover = null
-let selected = localStorage.getItem('pw-color') || PALETTE[0].hex
+let selected = readStorage('pw-color')
 if (!PALETTE.some((c) => c.hex === selected)) selected = PALETTE[0].hex
 // survives reloads; clamped so a changed device clock can't lock the user out
-let nextAt = Math.min(Number(localStorage.getItem('pw-next')) || 0, Date.now() + COOLDOWN_MS)
-let flash = null // { text, error, until }
+let nextAt = Math.min(Number(readStorage('pw-next')) || 0, Date.now() + COOLDOWN_MS)
+let flash = null // { key, error, until } → translated at render time, so it follows language switches
+let onlineCount = null // null until the first Presence sync
+let loadingKey = 'board.loading' // null once the board is loaded
 
 // ---------- Drawing ----------
 function setCell(x, y, color, updatedAt) {
   if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return
-  const t = Date.parse(updatedAt) || Date.now()
+  const time = Date.parse(updatedAt) || Date.now()
   const i = y * SIZE + x
-  if (t < cellTime[i]) return
-  cellTime[i] = t
+  if (time < cellTime[i]) return
+  cellTime[i] = time
   bctx.fillStyle = color
   bctx.fillRect(x, y, 1, 1)
   scheduleDraw()
@@ -114,6 +124,8 @@ new ResizeObserver(() => {
   }
 }).observe(canvas)
 
+// Canvas coordinates come from the physical bounding box (left → right),
+// so they are the same whether the page is RTL or LTR. The canvas is never mirrored.
 function cellFromEvent(e) {
   const r = canvas.getBoundingClientRect()
   const x = Math.floor(((e.clientX - r.left) / r.width) * SIZE)
@@ -122,31 +134,54 @@ function cellFromEvent(e) {
 }
 
 // ---------- Palette ----------
+const swatches = PALETTE.map((c) => {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = 'swatch'
+  b.style.background = c.hex
+  b.setAttribute('role', 'radio')
+  b.addEventListener('click', () => {
+    selected = c.hex
+    writeStorage('pw-color', selected)
+    renderPalette()
+    scheduleDraw()
+  })
+  paletteEl.append(b)
+  return b
+})
+
 function renderPalette() {
-  paletteEl.innerHTML = ''
-  for (const c of PALETTE) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = 'swatch'
-    b.style.background = c.hex
-    b.setAttribute('role', 'radio')
-    b.setAttribute('aria-label', c.name)
-    b.setAttribute('aria-checked', String(c.hex === selected))
-    b.title = c.name
-    b.addEventListener('click', () => {
-      selected = c.hex
-      localStorage.setItem('pw-color', selected)
-      renderPalette()
-      scheduleDraw()
-    })
-    paletteEl.append(b)
-  }
+  PALETTE.forEach((c, i) => {
+    const name = t(c.key)
+    swatches[i].setAttribute('aria-label', name)
+    swatches[i].title = name
+    swatches[i].setAttribute('aria-checked', String(c.hex === selected))
+  })
+  const current = PALETTE.find((c) => c.hex === selected)
   currentEl.style.background = selected
+  currentEl.title = t('palette.current', { color: t(current.key) })
+}
+
+// ---------- Language switcher ----------
+const langButtons = LANGS.map((l) => {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.textContent = l.short
+  b.lang = l.code // screen readers pronounce each name in its own language
+  b.setAttribute('aria-label', l.name)
+  b.title = l.name
+  b.addEventListener('click', () => setLang(l.code))
+  langEl.append(b)
+  return b
+})
+
+function renderLangSwitcher() {
+  LANGS.forEach((l, i) => langButtons[i].setAttribute('aria-pressed', String(l.code === getLang())))
 }
 
 // ---------- Status line + countdown ----------
-function showFlash(text, error = false) {
-  flash = { text, error, until: Date.now() + 1800 }
+function showFlash(key, error = false) {
+  flash = { key, error, until: Date.now() + 1800 }
   if (error) {
     statusEl.classList.remove('shake')
     void statusEl.offsetWidth // restart the animation
@@ -162,13 +197,13 @@ function tick() {
   const flashing = flash && flash.until > now
 
   if (flashing) {
-    statusText.textContent = flash.text
+    statusText.textContent = t(flash.key)
   } else if (!user) {
-    statusText.textContent = 'جارٍ الاتصال…'
+    statusText.textContent = t('status.connecting')
   } else if (remaining > 0) {
-    statusText.textContent = `انتظر ${Math.ceil(remaining / 1000)} ث قبل البكسل التالي`
+    statusText.textContent = t('status.cooldown', { seconds: Math.ceil(remaining / 1000) })
   } else {
-    statusText.textContent = 'جاهز! اختر لونًا ثم اضغط على أي خانة'
+    statusText.textContent = t('status.ready')
   }
   statusEl.classList.toggle('error', Boolean(flashing && flash.error))
   boardWrap.classList.toggle('cooling', remaining > 0)
@@ -182,27 +217,39 @@ function tick() {
 
 function startCooldown() {
   nextAt = Date.now() + COOLDOWN_MS
-  localStorage.setItem('pw-next', String(nextAt))
+  writeStorage('pw-next', String(nextAt))
   tick()
 }
 
-// ---------- Online counter (Arabic plural rules) ----------
-function setOnline(n) {
-  let text
-  if (n <= 1) text = 'أنت وحدك هنا الآن'
-  else if (n === 2) text = 'شخصان يرسمان الآن'
-  else if (n <= 10) text = `${n} أشخاص يرسمون الآن`
-  else text = `${n} شخصًا يرسمون الآن`
-  onlineText.textContent = text
+// ---------- Online counter ----------
+function renderOnline() {
+  onlineText.textContent = onlineCount == null ? t('online.connecting') : t('online.count', { count: onlineCount })
 }
+
+function renderLoading() {
+  loadingEl.classList.toggle('hidden', loadingKey == null)
+  if (loadingKey) loadingEl.textContent = t(loadingKey)
+}
+
+// ---------- All text (initial render + every language switch) ----------
+// Only text is touched here: the board, the Realtime channel and the countdown keep running.
+function renderTexts() {
+  applyLang()
+  renderLangSwitcher()
+  renderPalette()
+  renderOnline()
+  renderLoading()
+  tick()
+}
+onLangChange(renderTexts)
 
 // ---------- Placing a pixel ----------
 canvas.addEventListener('click', async (e) => {
   const cell = cellFromEvent(e)
   if (!cell) return
-  if (!user) return showFlash('لحظة… جارٍ الاتصال', true)
+  if (!user) return showFlash('status.notReady', true)
   if (busy) return
-  if (Date.now() < nextAt) return showFlash('مهلًا! انتظر انتهاء العدّ التنازلي', true)
+  if (Date.now() < nextAt) return showFlash('status.wait', true)
 
   busy = true
   const color = selected
@@ -210,12 +257,12 @@ canvas.addEventListener('click', async (e) => {
   busy = false
 
   if (error) {
-    if (error.message === 'cooldown') {
+    if (isCooldownError(error)) {
       // The server is the source of truth (e.g. another tab just painted).
-      showFlash('مهلًا! يجب الانتظار 5 ثوانٍ بين كل بكسل', true)
+      showFlash('error.cooldown', true)
     } else {
       console.error(error)
-      showFlash('تعذّر الرسم، حاول مجددًا', true)
+      showFlash('error.placeFailed', true)
     }
     return
   }
@@ -223,7 +270,7 @@ canvas.addEventListener('click', async (e) => {
   // data = next allowed time (server clock); the pixel's updated_at is 5s earlier.
   setCell(cell.x, cell.y, color, new Date(Date.parse(data) - COOLDOWN_MS).toISOString())
   startCooldown()
-  showFlash('تمّ ✓')
+  showFlash('status.placed')
 })
 
 canvas.addEventListener('pointermove', (e) => {
@@ -276,7 +323,8 @@ function connectRealtime(userId) {
       if (p && p.x != null) setCell(p.x, p.y, p.color, p.updated_at)
     })
     .on('presence', { event: 'sync' }, () => {
-      setOnline(Object.keys(channel.presenceState()).length)
+      onlineCount = Object.keys(channel.presenceState()).length
+      renderOnline()
     })
     .subscribe(async (status) => {
       if (status !== 'SUBSCRIBED') return
@@ -289,18 +337,19 @@ function connectRealtime(userId) {
 
 // ---------- Boot ----------
 async function main() {
-  renderPalette()
-  tick()
+  renderTexts()
   try {
     user = await ensureUser()
     connectRealtime(user.id)
     await loadBoard()
-    loadingEl.classList.add('hidden')
+    loadingKey = null
+    renderLoading()
     tick()
   } catch (err) {
     console.error(err)
-    loadingEl.textContent = 'تعذّر الاتصال بالخادم 😕'
-    showFlash('تعذّر الاتصال، أعد تحميل الصفحة', true)
+    loadingKey = 'board.loadFailed'
+    renderLoading()
+    showFlash('error.connectFailed', true)
   }
 }
 
